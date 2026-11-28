@@ -55,7 +55,14 @@ description: 化学与材料科学文献的术语一致性英译中工作流，�
 
 ### 第 0 步：落盘骨架（先保底）
 
-读取 `/input/case.json` 与 `/input/task.md`，在 `/app/work` 建立工作副本，立即向 `/app/output/result.json` 写入含 `case_id`、`status: partial`、各扩展字段空数组的骨架；随后每完成一段就增量更新，避免超时只留下空结果。
+读取 `/input/case.json` 与 `/input/task.md`，在 `/app/work` 建立工作副本，**先调用脚本落盘合同骨架**（空占位不是答案，后续逐段填实）：
+
+```bash
+L=/skills/weekly-skill/resources/scripts/term_lint.py
+python3 "$L" init --case /input/case.json --out /app/output
+```
+
+该命令原样回填 `case_id`，并把 `output_contract` 的每个字段都写进 `/app/output/result.json`，`status: partial`。随后每完成一段就增量更新，避免超时只留下空结果；**不要手写字段名，也不要按示例猜测合同字段**。脚本不可用时才手写同样字段，并在 `uncertainties` 记降级原因。
 
 ### 第 1 步：确认输入边界
 
@@ -132,7 +139,14 @@ python3 "$L" check --source /app/work/source.txt \
 
 ### 第 6 步：输出与复核
 
-写 `/app/output/result.json`，确认：`case_id` 已回填、`output_contract` 字段齐全、`translation` 段数与原文一致且每段有 `anchors`、`glossary` 的 `decision_basis` 非空、`verification` 每项带计数、`translation_report` 与 `term_report.json` 数值一致、`uncertainties` 与 `change_log` 如实填写。译稿中不得出现未标注的推断内容。
+写 `/app/output/result.json`，确认：`case_id` 已回填、`output_contract` 字段齐全、`translation` 段数与原文一致且每段有 `anchors`、`glossary` 的 `decision_basis` 非空、`verification` 每项带计数、`translation_report` 与 `term_report.json` 数值一致、`uncertainties` 与 `change_log` 如实填写。**交付前必须跑机械终检**：
+
+```bash
+python3 "$L" validate --case /input/case.json --result /app/output/result.json \
+                      --source /app/work/source.txt --out /app/output
+```
+
+`validate` 报 `errors` 时必须补齐再交（合同字段缺失、`case_id` 不符、段落数不符、段缺 `anchors`、术语/核验项不完整都属硬错）；`warnings` 为空占位或缺失辅助产物时按实际情况判断，能在预算内补齐就补齐，补不齐则在 `uncertainties` 写明。脚本本身异常时手写同项核对，**不得跳过终检**。译稿中不得出现未标注的推断内容。
 
 ## 异常处理
 
@@ -148,7 +162,7 @@ python3 "$L" check --source /app/work/source.txt \
 
 ## 资源
 
-- `resources/scripts/term_lint.py`：**执行内核**。`build` 抽候选术语生成术语表骨架、`check` 把译稿与术语表/原文逐条比对并输出十类问题、`stats` 做段落/数字/单位/引用/公式计数摸底；单位计数会把译文里的中文单位词（`6 小时`）与原文符号（`6 h`）折算为同一单位，不报假缺口。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。纯标准库（`argparse`/`re`/`json`/`collections`/`pathlib`），无第三方依赖，可完全离线运行。
+- `resources/scripts/term_lint.py`：**执行内核**。`init` 从真实 `case.json` 生成含全部合同字段的 `result.json` 骨架；`build` 抽候选术语生成术语表骨架；`check` 把译稿与术语表/原文逐条比对并输出十类问题；`stats` 做段落/数字/单位/引用/公式计数摸底；`validate` 在交付前核对合同字段、`case_id`、段落数、段级锚点、术语与核验证据的完整性。单位计数会把译文里的中文单位词（`6 小时`）与原文符号（`6 h`）折算为同一单位，不报假缺口。`--out` 可传目录（写入约定文件名）或直接传文件名，两种写法都不会报错。纯标准库（`argparse`/`re`/`json`/`collections`/`pathlib`），无第三方依赖，可完全离线运行。
 - `resources/checklist.md`：带计数口径的译后自检清单。
 - `resources/gain_protocol.md`：使用增益对照协议与 `gain_record` 记录格式。
 - `resources/field_dict.md`：字段字典、锚点格式与术语表规范。
