@@ -8,9 +8,11 @@ term_lint.py — 术语一致性与译文保真度核验器（chem-literal-trans
   公式被改写、原文漏段。这些都能机械核对。
 
 子命令：
-  build   从原文与译文抽取候选术语对，生成 glossary 骨架（供人工/Agent 定名）
-  check   用 glossary 核验译文 → term_report.json + term_report.md
-  stats   快速给出原文/译文的段落、数字、单位、引用、公式计数对比
+  init     读真实 case.json → 含全部 output_contract 字段的 partial result.json 骨架
+  build    从原文与译文抽取候选术语对，生成 glossary 骨架（供人工/Agent 定名）
+  check    用 glossary 核验译文 → term_report.json + term_report.md
+  stats    快速给出原文/译文的段落、数字、单位、引用、公式计数对比
+  validate 交付前核对合同字段/case_id/段落数/段锚点/术语与核验证据完整性
 
 glossary.json 约定：
 {
@@ -39,9 +41,12 @@ glossary.json 约定：
   suspected_variant 与 negation_drift 只提示、不扣分，避免自动误改。
 
 用法：
+  python3 term_lint.py init --case /input/case.json --out /app/output
   python3 term_lint.py build --source src.txt --target zh.md --out /app/work
   python3 term_lint.py check --source src.txt --target zh.md --glossary /app/work/glossary.json --out /app/work
   python3 term_lint.py stats --source src.txt --target zh.md
+  python3 term_lint.py validate --case /input/case.json --result /app/output/result.json \\
+                                --source src.txt --out /app/output
 """
 
 import argparse
@@ -423,6 +428,146 @@ def cmd_check(args):
     return 0
 
 
+def _blank_contract_value(v):
+    """合同字段的空占位：形状对、内容空，绝不复制合同示例当作答案。"""
+    if isinstance(v, dict):
+        return {}
+    if isinstance(v, list):
+        return []
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, (int, float)):
+        return 0
+    return ""
+
+
+def cmd_init(args):
+    """读真实 case.json，先落盘含全部 output_contract 字段的 partial result.json 骨架。"""
+    try:
+        case = json.loads(Path(args.case).read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": "case.json 无法读取: %s" % exc}, ensure_ascii=False))
+        return 1
+    if not isinstance(case, dict):
+        print(json.dumps({"ok": False, "error": "case.json 顶层必须是对象"}, ensure_ascii=False))
+        return 1
+    contract = case.get("output_contract") or {}
+    if not isinstance(contract, dict):
+        contract = {}
+    skeleton = {
+        "case_id": case.get("case_id", "N/A"),
+        "status": "partial",
+        "translation": [],
+        "glossary": {"terms": []},
+        "verification": {k: {"result": "na", "evidence": "pending"} for k in
+                         ["term_consistency", "numeric_fidelity", "unit_fidelity",
+                          "citation_formula_preserved", "paragraph_completeness",
+                          "anchor_spotcheck", "no_new_facts", "relation_preservation",
+                          "uncertainty_disclosure"]},
+        "translation_report": {"term_total": 0, "term_ok": 0, "untranslated_count": 0,
+                               "missing_term_count": 0, "inconsistent_count": 0,
+                               "number_mismatch_count": 0, "unit_mismatch_count": 0,
+                               "unit_converted_count": 0, "citation_mismatch_count": 0,
+                               "paragraph_gap_count": 0},
+        "gain_record": {"conditions": "na", "mode": "na", "baseline": "na",
+                        "with_skill": "na", "delta_note": "尚未产生对照产物",
+                        "verifiable_artifacts": []},
+        "uncertainties": [],
+        "sources": [str(args.case)],
+        "change_log": [{"issue": "initialized", "fix": "先写合同骨架，译文内容待真实运行填充",
+                        "location": "result.json", "verified": "file exists"}],
+    }
+    for key, value in contract.items():
+        if key not in skeleton or skeleton[key] in (None, "", [], {}):
+            skeleton[key] = _blank_contract_value(value)
+    skeleton["contract_values"] = contract
+    target = _as_outfile(args.out, "result.json")
+    target.write_text(json.dumps(skeleton, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"ok": True, "case_id": skeleton["case_id"],
+                      "contract_fields": sorted(contract.keys()), "out": str(target)},
+                     ensure_ascii=False))
+    return 0
+
+
+def cmd_validate(args):
+    """交付前机械核对：合同字段齐全、case_id 一致、段落/术语/核验证据完整。"""
+    try:
+        case = json.loads(Path(args.case).read_text(encoding="utf-8"))
+        result = json.loads(Path(args.result).read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": "case.json/result.json 读取失败: %s" % exc},
+                         ensure_ascii=False))
+        return 1
+    if not isinstance(result, dict):
+        print(json.dumps({"ok": False, "error": "result.json 顶层必须是对象"}, ensure_ascii=False))
+        return 1
+    contract = case.get("output_contract") or {}
+    if not isinstance(contract, dict):
+        contract = {}
+    errors, warnings = [], []
+    missing = [k for k in contract if k not in result]
+    if missing:
+        errors.append({"type": "missing_contract_fields", "fields": missing})
+    if "case_id" in case and result.get("case_id") != case["case_id"]:
+        errors.append({"type": "case_id_mismatch", "expected": case["case_id"],
+                       "actual": result.get("case_id")})
+    status = result.get("status")
+    if status not in ("success", "partial", "unable", "refused"):
+        errors.append({"type": "invalid_status", "actual": status})
+    trans = result.get("translation")
+    if not isinstance(trans, list) or not trans:
+        errors.append({"type": "empty_translation"})
+    else:
+        for i, seg in enumerate(trans):
+            if not isinstance(seg, dict):
+                errors.append({"type": "bad_segment", "index": i})
+                continue
+            lack = [k for k in ("para_id", "source", "target", "anchors") if not seg.get(k)]
+            if lack:
+                errors.append({"type": "segment_missing_fields", "index": i, "fields": lack})
+        if args.source:
+            src = read(args.source)
+            if src:
+                n_src, n_tgt = len(paragraphs(src)), len(trans)
+                if n_src != n_tgt:
+                    errors.append({"type": "paragraph_count_mismatch",
+                                   "source": n_src, "target": n_tgt})
+    gl = result.get("glossary")
+    terms = gl.get("terms") if isinstance(gl, dict) else gl
+    if not isinstance(terms, list) or not terms:
+        warnings.append({"type": "empty_glossary"})
+    else:
+        for i, t in enumerate(terms):
+            if not isinstance(t, dict) or not t.get("term") or not t.get("zh"):
+                errors.append({"type": "glossary_term_incomplete", "index": i})
+            elif not t.get("decision_basis") and not t.get("keep_original"):
+                warnings.append({"type": "glossary_no_decision_basis", "index": i})
+    ver = result.get("verification")
+    if not isinstance(ver, dict) or not ver:
+        errors.append({"type": "empty_verification"})
+    else:
+        for k, v in ver.items():
+            if not isinstance(v, dict) or not v.get("result") or not v.get("evidence"):
+                errors.append({"type": "verification_incomplete", "key": k})
+    for k, v in contract.items():
+        if k in result and result[k] in (None, "", [], {}):
+            warnings.append({"type": "contract_field_empty", "field": k})
+    out_dir = Path(args.result).parent
+    for name in ("translation_zh.md", "glossary.json", "term_report.md"):
+        if not (out_dir / name).exists():
+            warnings.append({"type": "artifact_missing", "name": name})
+    report = {"ok": not errors, "errors": errors, "warnings": warnings,
+              "contract_fields": sorted(contract.keys()),
+              "translation_segments": len(trans) if isinstance(trans, list) else 0}
+    report_arg = args.report or getattr(args, "out", None)
+    if report_arg:
+        rp = _as_outfile(report_arg, "contract_check.json")
+        rp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        report["report_path"] = str(rp)
+    print(json.dumps(report, ensure_ascii=False))
+    return 1 if errors else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="术语一致性与译文保真度核验器")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -432,8 +577,13 @@ def main():
     c.add_argument("--target", required=True); c.add_argument("--glossary")
     c.add_argument("--out", required=True)
     s = sub.add_parser("stats"); s.add_argument("--source", required=True); s.add_argument("--target", required=True)
+    i = sub.add_parser("init"); i.add_argument("--case", required=True); i.add_argument("--out", required=True)
+    v = sub.add_parser("validate"); v.add_argument("--case", required=True)
+    v.add_argument("--result", required=True); v.add_argument("--source")
+    v.add_argument("--report"); v.add_argument("--out")
     a = ap.parse_args()
-    return {"build": cmd_build, "check": cmd_check, "stats": cmd_stats}[a.cmd](a) or 0
+    return {"build": cmd_build, "check": cmd_check, "stats": cmd_stats,
+            "init": cmd_init, "validate": cmd_validate}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
