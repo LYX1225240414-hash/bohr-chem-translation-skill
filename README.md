@@ -56,6 +56,7 @@ examples/README.md                  最小调用示例（含真实实测输出�
 
 ## 版本
 
+- v1.2.0：新增 `init` / `validate` 合同内核——从真实 case.json 生成全字段 partial 骨架并在交付前机械核对合同字段、case_id、段落数、段级锚点、术语与核验证据完整性；杜绝漏字段/空值导致的覆盖不全。
 - v1.1.0：接入 `term_lint.py` 执行内核；新增 `environment/resources.yaml`、`field_dict.md`、`gain_protocol.md`；`check` 增补单位等价识别、引用编号剔除、变体去噪。
 - v1.0.0：术语表驱动 + 段落对齐 + 自检清单的纯文档版工作流。
 
