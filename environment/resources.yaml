@@ -1,5 +1,5 @@
 name: chem-literal-translation
-version: 1.2.0
+version: 1.3.0
 entrypoint: ../SKILL.md
 bundle_root: ..
 description: >
@@ -67,3 +67,4 @@ runtime:
 
 changelog:
   - "1.2.0: 单位计数把译文中文单位词（6 小时）与原文符号（6 h）折算为同一单位，消除假缺口；--out 兼容目录或文件名。"
+  - "1.3.0: 新增 resources/scripts/selfcheck.py 交付前自检（合同字段覆盖、锚点齐全度、status 诚实性、引用文件落地、计数分子分母自洽），SKILL 增加最后一步自检。"
